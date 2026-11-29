@@ -96,7 +96,10 @@ import dev.opendeck.mobile.AppViewModel
 import dev.opendeck.mobile.DuotoneBlue
 import dev.opendeck.mobile.DuotonePurple
 import dev.opendeck.mobile.Duotones
+import dev.opendeck.mobile.PressEffect
 import dev.opendeck.mobile.StoredDevice
+import dev.opendeck.mobile.Vibration
+import kotlin.math.hypot
 
 @Composable
 fun KeypadScreen(vm: AppViewModel) {
@@ -107,6 +110,7 @@ fun KeypadScreen(vm: AppViewModel) {
     var showApps by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val isHome = remember { context.isDefaultHome() }
+    val haptics = remember(device.haptic) { Haptics(context, device.haptic) }
     // Written on touch, read only inside PowerSaveBrightness so a tap doesn't recompose the grid.
     val wake = remember { mutableIntStateOf(0) }
     ImmersiveKeepAwake()
@@ -229,6 +233,7 @@ fun KeypadScreen(vm: AppViewModel) {
             title = { vm.titles[it] },
             onPress = { row, col, pressed -> vm.press(row, col, pressed) },
             faders = faders,
+            haptics = haptics,
         )
         if (neighbor >= 0) {
             val cached = vm.cachedPage(neighbor)
@@ -414,11 +419,17 @@ private fun KeyGrid(
     title: (Int) -> String?,
     onPress: ((Int, Int, Boolean) -> Unit)? = null,
     faders: FaderInput? = null,
+    haptics: Haptics? = null,
 ) {
     val layout = device.layout
+    val scope = rememberCoroutineScope()
     BoxWithConstraints(modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
         // Whole pixels: fractional sizes antialias the key edges into visible seams at gap 0.
-        val cell = with(LocalDensity.current) { minOf(maxWidth / layout.cols, maxHeight / layout.rows).toPx().toInt().toDp() }
+        val cellPx = with(LocalDensity.current) { minOf(maxWidth / layout.cols, maxHeight / layout.rows).toPx().toInt() }
+        val cell = with(LocalDensity.current) { cellPx.toDp() }
+        val reach = hypot(cellPx * layout.cols.toFloat(), cellPx * layout.rows.toFloat())
+        val wave = remember(reach) { Wave(scope, reach) }
+        val feedback = remember(device.effect, haptics, wave) { haptics?.let { Feedback(device.effect, it, wave) } }
         Column {
             for (row in 0 until layout.rows) {
                 Row {
@@ -438,12 +449,22 @@ private fun KeyGrid(
                             onPress = onPress?.let { f -> { pressed: Boolean -> f(row, col, pressed) } },
                             index = index,
                             faders = faders,
+                            feedback = feedback,
+                            origin = Offset(col * cellPx.toFloat(), row * cellPx.toFloat()),
+                            tone = glowTone(device, col),
                         )
                     }
                 }
             }
         }
     }
+}
+
+/** Glow's colour for keys in [col]: the column's Duotone primary, or the background's blue → purple. */
+private fun glowTone(device: StoredDevice, col: Int): Color {
+    val tones = device.iconTones(col)?.let { (left, right) -> left.blend(right, 0.5f) }
+        ?: DuotoneBlue.tones.blend(DuotonePurple.tones, (col + 0.5f) / device.cols)
+    return Color(0xFF000000.toInt() or tones.pri)
 }
 
 /** With outerCornersOnly, a key rounds just the corners it shares with the whole grid. */
@@ -474,12 +495,39 @@ private fun KeyCell(
     onPress: ((Boolean) -> Unit)?,
     index: Int = -1,
     faders: FaderInput? = null,
+    feedback: Feedback? = null,
+    origin: Offset = Offset.Zero, // the cell's top left in the grid, px
+    tone: Color = Color.White,
 ) {
     var pressed by remember { mutableStateOf(false) }
     val currentOnPress by rememberUpdatedState(onPress ?: { _: Boolean -> })
     val currentFaders by rememberUpdatedState(faders)
     val currentIndex by rememberUpdatedState(index)
+    val currentFeedback by rememberUpdatedState(feedback)
+    val currentOrigin by rememberUpdatedState(origin)
+    val effect = feedback?.effect ?: PressEffect.None
+    val pad = with(LocalDensity.current) { (size * (gapPercent / 200f)).roundToPx().toFloat() } // as the padding below
+    val currentPad by rememberUpdatedState(pad)
+    val scope = rememberCoroutineScope()
+    val fx = remember { PressFx(scope) }
     val touch = if (onPress == null) Modifier else Modifier.pointerInput(Unit) {
+        // A press is sent, at [at] in the cell: the computer hears it first, then the finger and the eye.
+        fun send(at: Offset) {
+            currentOnPress(true)
+            val f = currentFeedback ?: return
+            f.haptics.press()
+            val inKey = at - Offset(currentPad, currentPad)
+            when (f.effect) {
+                PressEffect.Glass -> fx.press(inKey, GLASS_MS, sink = true)
+                PressEffect.Glow -> fx.press(inKey, GLOW_MS, sink = false)
+                PressEffect.Wave -> f.wave.start(currentOrigin + at)
+                else -> Unit
+            }
+        }
+        fun lift() {
+            currentOnPress(false)
+            fx.release()
+        }
         awaitEachGesture {
             val down = awaitFirstDown()
             // The page swipe watches touches on the Initial pass, so consuming here doesn't hide them from it.
@@ -508,6 +556,7 @@ private fun KeyCell(
                     fun follow(c: PointerInputChange) {
                         val position = Sliders.position(if (fader.vertical) c.position.y else c.position.x, pitch, gap, fader)
                         if (position != last) {
+                            if (last >= 0 && position / 100 != last / 100) currentFeedback?.haptics?.tick()
                             last = position
                             input.move(id, position)
                         }
@@ -532,7 +581,7 @@ private fun KeyCell(
                 } ?: true
                 when {
                     hold -> {
-                        currentOnPress(true)
+                        send(c.position)
                         var released = false
                         try {
                             while (true) {
@@ -541,7 +590,7 @@ private fun KeyCell(
                                 // A finger often rests before it moves: a hold that starts moving along the fader
                                 // becomes a drag, released first so the plugin's hold-repeat stops.
                                 if (alongFader(e)) {
-                                    currentOnPress(false)
+                                    lift()
                                     released = true
                                     drag(e)
                                     break
@@ -550,7 +599,7 @@ private fun KeyCell(
                             }
                         } finally {
                             // Release on up, on slide-off and on disposal, so keys never stick.
-                            if (!released) currentOnPress(false)
+                            if (!released) lift()
                         }
                     }
                     moved(c) -> {
@@ -568,8 +617,8 @@ private fun KeyCell(
                         }
                     }
                     !c.pressed -> {
-                        currentOnPress(true)
-                        currentOnPress(false)
+                        send(c.position)
+                        lift()
                     }
                     // else: the pointer was cancelled before deciding, so nothing is sent.
                 }
@@ -586,12 +635,24 @@ private fun KeyCell(
             .then(touch)
             .padding(size * (gapPercent / 200f)) // half the gap on each side
             .graphicsLayer {
-                // Shrinking at gap 0 would open a hole in the seamless grid; just dim instead.
-                val s = if (pressed && gapPercent > 0) 0.92f else 1f
-                scaleX = s
-                scaleY = s
-                alpha = if (pressed) 0.75f else 1f
+                // Shrinking at gap 0 would open a hole in the seamless grid, so there only Classic's dim is left.
+                when (effect) {
+                    PressEffect.Classic -> {
+                        val s = if (pressed && gapPercent > 0) 0.92f else 1f
+                        scaleX = s
+                        scaleY = s
+                        alpha = if (pressed) 0.75f else 1f
+                    }
+                    PressEffect.Glass -> if (gapPercent > 0) {
+                        val s = 1f - 0.06f * fx.squeeze.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                    else -> Unit
+                }
             }
+            // Before the clip, so the halo can spill into the gap.
+            .drawBehind { if (effect == PressEffect.Glow) drawHalo(fx, tone, shape, pad) }
             .clip(shape)
             // Icon read in the draw phase: a new icon only redraws, no recomposition or layout.
             // Keys without an icon draw nothing, so the screen background shows through.
@@ -601,6 +662,14 @@ private fun KeyCell(
                 drawImage(bitmap, dstSize = IntSize(this.size.width.roundToInt(), this.size.height.roundToInt()), filterQuality = FilterQuality.Low)
                 // At gap 0 neighbouring borders would show as dividing lines. Stroke is centred on the clip edge: 2dp shows 1dp.
                 if (gapPercent > 0) drawOutline(shape.createOutline(this.size, layoutDirection, this), outline, style = Stroke(2.dp.toPx()))
+            }
+            .drawBehind {
+                when (effect) {
+                    PressEffect.Glass -> drawGlass(fx, shape)
+                    PressEffect.Glow -> drawGlow(fx, tone, shape)
+                    PressEffect.Wave -> feedback!!.wave.draw(this, origin + Offset(pad, pad))
+                    else -> Unit
+                }
             }
             .semantics { contentDescription = title()?.takeIf { it.isNotBlank() } ?: "Key" },
     )
@@ -622,6 +691,9 @@ private fun LayoutDialog(current: StoredDevice, onDismiss: () -> Unit, onApply: 
     var duotoneGradient by remember { mutableStateOf(current.duotoneGradient) }
     var rotation by remember { mutableIntStateOf(current.rotationLock) }
     var homeAssistant by remember { mutableStateOf(current.homeAssistantButton) }
+    var effect by remember { mutableStateOf(current.effect) }
+    var vibration by remember { mutableStateOf(current.haptic) }
+    val context = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Layout") },
@@ -652,6 +724,18 @@ private fun LayoutDialog(current: StoredDevice, onDismiss: () -> Unit, onApply: 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Round outer corners only", modifier = Modifier.weight(1f))
                     Switch(checked = outerOnly, onCheckedChange = { outerOnly = it })
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("Press effect", style = MaterialTheme.typography.labelLarge)
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    for (e in PressEffect.entries) Choice(e.label, selected = effect == e) { effect = e }
+                }
+                Text("Vibration", style = MaterialTheme.typography.labelLarge)
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    for (v in Vibration.entries) Choice(v.label, selected = vibration == v) {
+                        vibration = v
+                        Haptics(context, v).press() // feel it before applying
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -701,6 +785,7 @@ private fun LayoutDialog(current: StoredDevice, onDismiss: () -> Unit, onApply: 
                             outerCornersOnly = outerOnly, powerSave = powerSave, dimPercent = dim, backgroundColor = background,
                             backgroundGradient = backgroundGradient, duotoneIcons = duotoneIcons, duotoneGradient = duotoneGradient,
                             rotationLock = rotation, homeAssistantButton = homeAssistant,
+                            pressEffect = effect.name, vibration = vibration.name,
                         ),
                     ) }) { Text("Apply") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
