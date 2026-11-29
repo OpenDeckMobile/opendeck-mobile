@@ -838,6 +838,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         homeAssistantButton = new.homeAssistantButton,
                         duotoneIcons = new.duotoneIcons,
                         duotoneGradient = new.duotoneGradient,
+                        pressEffect = new.pressEffect,
+                        vibration = new.vibration,
                     )
                 })
             }

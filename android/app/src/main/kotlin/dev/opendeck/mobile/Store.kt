@@ -38,8 +38,16 @@ data class StoredDevice(
     val rotationLock: Int = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
     /** Shows a button in the keypad's top bar that opens the Home Assistant app. */
     val homeAssistantButton: Boolean = false,
+    /**
+     * What a key shows and how the phone vibrates when a press is sent: a [PressEffect] and a [Vibration] name.
+     * Strings, not enums: an unknown enum value fails the whole decode, and Store then starts fresh (pairing lost).
+     */
+    val pressEffect: String = PressEffect.Glass.name,
+    val vibration: String = Vibration.Light.name,
 ) {
     val layout: Layout get() = Layout(cols, rows)
+    val effect: PressEffect get() = PressEffect.entries.firstOrNull { it.name == pressEffect } ?: PressEffect.Glass
+    val haptic: Vibration get() = Vibration.entries.firstOrNull { it.name == vibration } ?: Vibration.Light
 
     /**
      * The tones at the left and right edge of the keys in [col], or null to keep icon colours. With the
@@ -52,6 +60,20 @@ data class StoredDevice(
         return at(col) to at(col + 1)
     }
 }
+
+/** A key's visual answer to a press. Classic dims while held; the others play once the press is sent. */
+enum class PressEffect(val label: String) {
+    None("None"),
+    Classic("Classic"),
+    /** A frosted disc spreads from the finger over the key; the key sinks and springs back. */
+    Glass("Glass"),
+    /** The key lights up from inside in its own tone, with a halo into the gap. */
+    Glow("Glow"),
+    /** A glass ring runs from the finger across the whole deck. */
+    Wave("Wave"),
+}
+
+enum class Vibration(val label: String) { Off("Off"), Light("Light"), Medium("Medium"), Strong("Strong") }
 
 /** The Duotone Essentials palettes, as in the Volume Controller NEO key style. */
 data class Duotone(val name: String, val bg: Long, val sec: Long, val pri: Long) {
