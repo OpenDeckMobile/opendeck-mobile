@@ -9,11 +9,59 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import dev.opendeck.core.Endpoint
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 
 data class DiscoveredHost(val workstationID: String, val name: String, val endpoints: List<Endpoint>)
+
+/**
+ * The base URL of a Home Assistant server on the Wi-Fi, from the `_home-assistant._tcp` service its zeroconf
+ * integration announces, as `http://192.168.1.4:8123`; null if none answers in time. Takes the IPv4 address,
+ * not the announced internal URL: a `.local` or LAN DNS name may not resolve over a VPN.
+ */
+@Suppress("DEPRECATION")
+suspend fun findHomeAssistant(context: Context, timeoutMs: Long = 5_000): String? {
+    val nsd = context.getSystemService(NsdManager::class.java)
+    val lock = context.applicationContext.getSystemService(WifiManager::class.java)
+        ?.createMulticastLock("opendeck-ha")?.apply { setReferenceCounted(false); acquire() }
+    val found = CompletableDeferred<NsdServiceInfo>()
+    val listener = object : NsdManager.DiscoveryListener {
+        override fun onDiscoveryStarted(serviceType: String) {}
+        override fun onDiscoveryStopped(serviceType: String) {}
+        override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) { Log.i("OpenDeckDiscovery", "HA discovery failed: $errorCode") }
+        override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+        override fun onServiceFound(info: NsdServiceInfo) { found.complete(info) } // the first one wins
+        override fun onServiceLost(info: NsdServiceInfo) {}
+    }
+    return try {
+        nsd.discoverServices("_home-assistant._tcp", NsdManager.PROTOCOL_DNS_SD, listener)
+        val info = withTimeoutOrNull(timeoutMs) { found.await() } ?: return null
+        val resolved = withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine<NsdServiceInfo?> { cont ->
+                nsd.resolveService(info, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) { cont.resume(null) }
+                    override fun onServiceResolved(info: NsdServiceInfo) { cont.resume(info) }
+                })
+            }
+        } ?: return null
+        val addresses = if (Build.VERSION.SDK_INT >= 34) resolved.hostAddresses else listOfNotNull(resolved.host)
+        val ip = addresses.firstOrNull { it is Inet4Address && !it.isLinkLocalAddress && !it.isLoopbackAddress } ?: return null
+        val internal = resolved.attributes["internal_url"]?.toString(Charsets.UTF_8).orEmpty()
+        val scheme = if (internal.startsWith("https:")) "https" else "http"
+        "$scheme://${ip.hostAddress}:${resolved.port}"
+    } catch (e: Exception) {
+        Log.w("OpenDeckDiscovery", "HA discovery", e)
+        null
+    } finally {
+        runCatching { nsd.stopServiceDiscovery(listener) }
+        lock?.let { if (it.isHeld) it.release() }
+    }
+}
 
 /** mDNS discovery of `_vstreamdeck2._tcp` (spec §7.1). All state is touched on the main thread. */
 class Discovery(

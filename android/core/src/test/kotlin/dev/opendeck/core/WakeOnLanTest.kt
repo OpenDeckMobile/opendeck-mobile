@@ -72,12 +72,19 @@ class WakeOnLanTest {
     }
 
     @Test
-    fun normalizesHomeAssistantUrl() {
-        assertEquals("http://192.168.1.4:8123", WakeOnLan.normalizeHomeAssistantUrl(" 192.168.1.4:8123/ "))
-        assertEquals("https://ha.example.org", WakeOnLan.normalizeHomeAssistantUrl("https://ha.example.org"))
-        assertEquals("http://ha.lan/ha", WakeOnLan.normalizeHomeAssistantUrl("http://ha.lan/ha/"))
+    fun normalizesWebhookUrl() {
+        assertEquals(
+            "http://192.168.1.4:8123/api/webhook/opendeck_wake",
+            WakeOnLan.normalizeWebhookUrl(" 192.168.1.4:8123/api/webhook/opendeck_wake/ "),
+        )
+        assertEquals("https://ha.example.org", WakeOnLan.normalizeWebhookUrl("https://ha.example.org"))
         for (text in listOf("", "   ", "ftp://ha.lan", "http://", "http://ha.lan?x=1", "http://user@ha.lan", "ha lan")) {
-            assertNull(text, WakeOnLan.normalizeHomeAssistantUrl(text))
+            assertNull(text, WakeOnLan.normalizeWebhookUrl(text))
         }
+    }
+
+    @Test
+    fun webhookOnServer() {
+        assertEquals("http://192.168.1.4:8123/api/webhook/opendeck_wake", WakeOnLan.homeAssistantWebhook("http://192.168.1.4:8123/"))
     }
 }
