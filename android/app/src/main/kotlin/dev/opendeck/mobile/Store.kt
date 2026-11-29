@@ -90,6 +90,12 @@ data class StoredState(
     val hosts: List<StoredHost> = emptyList(),
     val lastHostID: String? = null,
     val lastDeviceID: String? = null,
+    /**
+     * Home Assistant that relays Wake-on-LAN packets when the phone isn't on the computer's Wi-Fi (over a VPN):
+     * base URL as `http://192.168.1.4:8123` and a long-lived access token. Both or neither; shared by all computers.
+     */
+    val homeAssistantUrl: String? = null,
+    val homeAssistantToken: String? = null,
 ) {
     fun host(id: String?): StoredHost? = hosts.firstOrNull { it.workstationID == id }
 

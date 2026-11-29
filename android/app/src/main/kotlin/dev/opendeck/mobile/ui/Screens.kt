@@ -48,7 +48,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.asImageBitmap
@@ -320,6 +323,8 @@ private fun BusyScreen(text: String, onCancel: () -> Unit, detail: String? = nul
 @Composable
 private fun WakeDialog(vm: AppViewModel, host: StoredHost, thenWake: Boolean, onDismiss: () -> Unit) {
     var auto by remember { mutableStateOf(host.autoWake) }
+    var haUrl by remember { mutableStateOf(vm.stored.homeAssistantUrl ?: "") }
+    var haToken by remember { mutableStateOf(vm.stored.homeAssistantToken ?: "") }
     TextInputDialog(
         title = "Wake-on-LAN",
         label = "MAC address",
@@ -344,9 +349,32 @@ private fun WakeDialog(vm: AppViewModel, host: StoredHost, thenWake: Boolean, on
                 Checkbox(checked = auto && text.isNotBlank(), onCheckedChange = { auto = it }, enabled = text.isNotBlank())
                 Text("Wake automatically when offline")
             }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Away from home over a VPN, the packet can't reach the computer's network from the phone. Home " +
+                    "Assistant on that network can send it: give its address and a long-lived access token (your " +
+                    "profile > Security), and add wake_on_lan: to its configuration.yaml. Used for every computer.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedTextField(
+                value = haUrl,
+                onValueChange = { haUrl = it },
+                label = { Text("Home Assistant address") },
+                placeholder = { Text("http://192.168.1.4:8123") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            )
+            OutlinedTextField(
+                value = haToken,
+                onValueChange = { haToken = it },
+                label = { Text("Access token") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            )
         },
         onSubmit = { text ->
-            vm.setWake(host.workstationID, text, auto).also { error ->
+            vm.setWake(host.workstationID, text, auto, haUrl, haToken).also { error ->
                 if (error == null) {
                     onDismiss()
                     if (thenWake && text.isNotBlank()) vm.wake()

@@ -315,11 +315,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             while (SystemClock.elapsedRealtime() - since < WAKE_TIMEOUT_MS) {
                 val now = SystemClock.elapsedRealtime()
                 if (lastSent < 0 || now - lastSent >= WAKE_RESEND_MS) {
-                    when (wakeSender.send(mac)) {
-                        WakeSender.Result.SENT -> lastSent = now
-                        WakeSender.Result.NO_WIFI ->
-                            return@launch wakeFailed(host, "The phone isn't on Wi-Fi. Wake-on-LAN works only on the computer's network.")
-                        WakeSender.Result.FAILED -> return@launch wakeFailed(host, "Could not send the wake-up packet.")
+                    when (val r = wakeSender.send(mac, wakeRelay())) {
+                        WakeSender.Result.Sent -> lastSent = now
+                        WakeSender.Result.NoWifi -> return@launch wakeFailed(
+                            host,
+                            "The phone isn't on Wi-Fi. To wake it from away over a VPN, add Home Assistant in the Wake-on-LAN settings.",
+                        )
+                        is WakeSender.Result.Failed -> return@launch wakeFailed(host, r.message)
                     }
                 }
                 if (attempt(t.target, t.openDeviceID, resume, waking = true)) return@launch
@@ -343,15 +345,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         connect(t.target, dev, if (t.resume && dev != null) Retry(t.target, dev) else null)
     }
 
-    /** Saves the Wake-on-LAN settings of a saved computer; returns an error message, or null if saved. */
-    fun setWake(hostID: String, macText: String, autoWake: Boolean): String? {
+    private fun wakeRelay(): WakeSender.Relay? {
+        val url = stored.homeAssistantUrl ?: return null
+        val token = stored.homeAssistantToken ?: return null
+        return WakeSender.Relay(url, token)
+    }
+
+    /**
+     * Saves the Wake-on-LAN settings of a saved computer, and the Home Assistant relay shared by all computers
+     * (both blank turns it off); returns an error message, or null if saved.
+     */
+    fun setWake(hostID: String, macText: String, autoWake: Boolean, haUrlText: String, haTokenText: String): String? {
         val mac = if (macText.isBlank()) {
             null
         } else {
             WakeOnLan.normalizeMac(macText) ?: return "That isn't a MAC address. Use six pairs of hex digits, like 00-D8-61-19-4E-A6."
         }
+        val haToken = haTokenText.trim().takeIf { it.isNotEmpty() }
+        val haUrl = if (haUrlText.isBlank()) {
+            null
+        } else {
+            WakeOnLan.normalizeHomeAssistantUrl(haUrlText) ?: return "That isn't a Home Assistant address. Use one like http://192.168.1.4:8123."
+        }
+        if ((haUrl == null) != (haToken == null)) return "Home Assistant needs both its address and an access token."
         save { st ->
-            st.withHost(hostID) {
+            st.copy(homeAssistantUrl = haUrl, homeAssistantToken = haToken).withHost(hostID) {
                 it.copy(wakeMac = mac, wakeMacLearned = mac != null && mac == it.wakeMac && it.wakeMacLearned, autoWake = autoWake && mac != null)
             }
         }
