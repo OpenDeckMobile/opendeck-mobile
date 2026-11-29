@@ -2,6 +2,7 @@ package dev.opendeck.mobile.ui
 
 import android.content.Context
 import android.os.Build
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.compose.animation.core.Animatable
@@ -43,15 +44,25 @@ class Haptics(context: Context, level: Vibration) {
     fun tick() = play(tick)
 
     private fun play(e: VibrationEffect?) {
-        if (e != null) vibrator?.vibrate(e)
+        val v = vibrator ?: return
+        if (e == null) return
+        // Android 13+ files an app's short click under touch feedback, which the system switch silences (the 14T
+        // drops it as "ignored_for_settings"). Physical emulation, a deck of real keys, has its own intensity.
+        // shortcut: Android 11-12 with touch feedback off may still drop it; add an AudioAttributes route if one does.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            v.vibrate(e, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_PHYSICAL_EMULATION))
+        } else {
+            v.vibrate(e)
+        }
     }
 
     private fun effect(level: Vibration): VibrationEffect? {
+        // Pulse lengths start at what EMUI uses for its own nav keys (30 ms): 10 ms didn't spin the P20's motor up.
         val (id, ms) = when (level) {
             Vibration.Off -> return null
-            Vibration.Light -> VibrationEffect.EFFECT_TICK to 10L
-            Vibration.Medium -> VibrationEffect.EFFECT_CLICK to 20L
-            Vibration.Strong -> VibrationEffect.EFFECT_HEAVY_CLICK to 35L
+            Vibration.Light -> VibrationEffect.EFFECT_TICK to 20L
+            Vibration.Medium -> VibrationEffect.EFFECT_CLICK to 30L
+            Vibration.Strong -> VibrationEffect.EFFECT_HEAVY_CLICK to 50L
         }
         // A predefined effect the motor can't play falls back to a pattern that can be silent (on the P20 the
         // tick's fallback is 60 ms off), and Android 10 can't ask first. Otherwise a plain pulse, longer for stronger.
@@ -119,13 +130,12 @@ class PressFx(private val scope: CoroutineScope) {
 }
 
 /**
- * The Wave effect: one ring running from the finger across the whole deck. Each key draws its own part inside
- * its clip, so the ring lights the keys and leaves the gaps dark. [reach] is the grid's diagonal, so the ring
- * runs at the same speed wherever it starts and always leaves the deck.
+ * The Wave effect: one glass ring running from the finger over the whole keypad, background and keys alike. It
+ * ends past the screen's diagonal, so it runs at the same speed wherever it starts and always leaves the screen.
  */
-class Wave(private val scope: CoroutineScope, private val reach: Float) {
+class Wave(private val scope: CoroutineScope) {
     private val grow = Animatable(1f) // 1: no wave running
-    private var origin = Offset.Zero // in grid px
+    private var origin = Offset.Zero // in the keypad's drawing coordinates, px
 
     fun start(at: Offset) {
         origin = at
@@ -135,19 +145,18 @@ class Wave(private val scope: CoroutineScope, private val reach: Float) {
         }
     }
 
-    /** Draws the ring's part on a key whose top left sits at [keyAt] in the grid. */
-    fun draw(scope: DrawScope, keyAt: Offset) = with(scope) {
+    fun draw(scope: DrawScope) = with(scope) {
         val g = grow.value
         if (g >= 1f) return@with
-        val band = size.width * 0.6f
-        val r = (reach + band) * g // the crest
+        val band = size.minDimension * 0.2f // about 0.6 of a key on a 3-row deck
+        val r = (hypot(size.width, size.height) + band) * g // the crest
         val outer = r + band * 0.3f // a short steep front, a long soft tail behind it
         drawRect(
             Brush.radialGradient(
                 (r - band).coerceAtLeast(0f) / outer to Color.Transparent,
                 r / outer to Color.White.copy(alpha = 0.5f),
                 1f to Color.Transparent,
-                center = origin - keyAt,
+                center = origin,
                 radius = outer,
             ),
             alpha = 1f - g * g, // bright across the deck, gone as it leaves
