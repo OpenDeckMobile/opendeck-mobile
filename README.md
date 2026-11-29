@@ -79,7 +79,9 @@ You can also open `android/` in Android Studio (Ladybug or newer).
 On a phone used only as a keypad, you can set OpenDeck as the home app. To have it come back on its own after
 an update (from Obtainium, for example), allow it **Display over other apps** in Android's app settings, or run
 `adb shell appops set dev.opendeck.mobile SYSTEM_ALERT_WINDOW allow`. Android 10 and newer block an app in the
-background from opening a screen unless it has that permission. OpenDeck uses it for nothing else.
+background from opening a screen unless it has that permission. OpenDeck uses it for nothing else. On Huawei
+phones (EMUI) also set **Battery > App launch > OpenDeck** to manual with all three switches on. Otherwise EMUI
+won't start the app for the "updated" broadcast and it stays closed.
 
 Long-press a saved computer to open its Wake-on-LAN settings. When the computer doesn't answer,
 OpenDeck can send it a magic packet. The MAC address is learned on connect, or you can type it.
