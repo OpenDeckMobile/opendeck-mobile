@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -79,6 +80,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -99,7 +101,6 @@ import dev.opendeck.mobile.Duotones
 import dev.opendeck.mobile.PressEffect
 import dev.opendeck.mobile.StoredDevice
 import dev.opendeck.mobile.Vibration
-import kotlin.math.hypot
 
 @Composable
 fun KeypadScreen(vm: AppViewModel) {
@@ -423,13 +424,28 @@ private fun KeyGrid(
 ) {
     val layout = device.layout
     val scope = rememberCoroutineScope()
-    BoxWithConstraints(modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
+    val wave = remember { Wave(scope) }
+    val edge = with(LocalDensity.current) { 8.dp.roundToPx() }
+    BoxWithConstraints(
+        modifier.fillMaxSize()
+            // Over the keys and the background alike; it reads the wave only with the effect on.
+            .drawWithContent {
+                drawContent()
+                if (haptics != null && device.effect == PressEffect.Wave) wave.draw(this)
+            }
+            .padding(8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         // Whole pixels: fractional sizes antialias the key edges into visible seams at gap 0.
         val cellPx = with(LocalDensity.current) { minOf(maxWidth / layout.cols, maxHeight / layout.rows).toPx().toInt() }
         val cell = with(LocalDensity.current) { cellPx.toDp() }
-        val reach = hypot(cellPx * layout.cols.toFloat(), cellPx * layout.rows.toFloat())
-        val wave = remember(reach) { Wave(scope, reach) }
-        val feedback = remember(device.effect, haptics, wave) { haptics?.let { Feedback(device.effect, it, wave) } }
+        // Where contentAlignment puts the grid, plus the padding: the wave's coordinates.
+        val grid = Alignment.Center.align(
+            IntSize(cellPx * layout.cols, cellPx * layout.rows),
+            IntSize(constraints.maxWidth, constraints.maxHeight),
+            LayoutDirection.Ltr,
+        )
+        val feedback = remember(device.effect, haptics) { haptics?.let { Feedback(device.effect, it, wave) } }
         Column {
             for (row in 0 until layout.rows) {
                 Row {
@@ -450,7 +466,7 @@ private fun KeyGrid(
                             index = index,
                             faders = faders,
                             feedback = feedback,
-                            origin = Offset(col * cellPx.toFloat(), row * cellPx.toFloat()),
+                            origin = Offset((edge + grid.x + col * cellPx).toFloat(), (edge + grid.y + row * cellPx).toFloat()),
                             tone = glowTone(device, col),
                         )
                     }
@@ -496,7 +512,7 @@ private fun KeyCell(
     index: Int = -1,
     faders: FaderInput? = null,
     feedback: Feedback? = null,
-    origin: Offset = Offset.Zero, // the cell's top left in the grid, px
+    origin: Offset = Offset.Zero, // the cell's top left in the keypad's drawing coordinates, px
     tone: Color = Color.White,
 ) {
     var pressed by remember { mutableStateOf(false) }
@@ -668,7 +684,6 @@ private fun KeyCell(
                 when (effect) {
                     PressEffect.Glass -> drawGlass(fx, shape)
                     PressEffect.Glow -> drawGlow(fx, tone, shape)
-                    PressEffect.Wave -> feedback!!.wave.draw(this, origin + Offset(pad, pad))
                     else -> Unit
                 }
             }
