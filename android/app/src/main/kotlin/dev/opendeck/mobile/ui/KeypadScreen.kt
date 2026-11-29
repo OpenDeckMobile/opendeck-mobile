@@ -515,6 +515,7 @@ private fun KeyCell(
         fun send(at: Offset) {
             currentOnPress(true)
             val f = currentFeedback ?: return
+            if (icon() == null) return // an empty slot does nothing on the computer, so nothing to confirm
             f.haptics.press()
             val inKey = at - Offset(currentPad, currentPad)
             when (f.effect) {
