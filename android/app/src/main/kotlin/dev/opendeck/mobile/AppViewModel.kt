@@ -259,6 +259,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             hostID = hello.workstationID
             rememberHost(target, hello, used)
             learnMac(hello.workstationID, used)
+            learnHomeAssistant()
             if (s.state.value == SessionState.Unauthenticated) {
                 this.retry = null // pairing needs the user, stop retrying
                 save { st -> st.withHost(hello.workstationID) { it.copy(isAuthenticated = false) } }
@@ -315,11 +316,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             while (SystemClock.elapsedRealtime() - since < WAKE_TIMEOUT_MS) {
                 val now = SystemClock.elapsedRealtime()
                 if (lastSent < 0 || now - lastSent >= WAKE_RESEND_MS) {
-                    when (val r = wakeSender.send(mac, wakeRelay())) {
+                    when (val r = wakeSender.send(mac, stored.wakeWebhook)) {
                         WakeSender.Result.Sent -> lastSent = now
                         WakeSender.Result.NoWifi -> return@launch wakeFailed(
                             host,
-                            "The phone isn't on Wi-Fi. To wake it from away over a VPN, add Home Assistant in the Wake-on-LAN settings.",
+                            "The phone isn't on Wi-Fi. To wake it from away over a VPN, set up Home Assistant (Wake-on-LAN settings > Home Assistant setup).",
                         )
                         is WakeSender.Result.Failed -> return@launch wakeFailed(host, r.message)
                     }
@@ -345,35 +346,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         connect(t.target, dev, if (t.resume && dev != null) Retry(t.target, dev) else null)
     }
 
-    private fun wakeRelay(): WakeSender.Relay? {
-        val url = stored.homeAssistantUrl ?: return null
-        val token = stored.homeAssistantToken ?: return null
-        return WakeSender.Relay(url, token)
-    }
-
     /**
-     * Saves the Wake-on-LAN settings of a saved computer, and the Home Assistant relay shared by all computers
-     * (both blank turns it off); returns an error message, or null if saved.
+     * Saves the Wake-on-LAN settings of a saved computer, and the Home Assistant webhook shared by all computers
+     * (blank turns it off for good); returns an error message, or null if saved.
      */
-    fun setWake(hostID: String, macText: String, autoWake: Boolean, haUrlText: String, haTokenText: String): String? {
+    fun setWake(hostID: String, macText: String, autoWake: Boolean, webhookText: String): String? {
         val mac = if (macText.isBlank()) {
             null
         } else {
             WakeOnLan.normalizeMac(macText) ?: return "That isn't a MAC address. Use six pairs of hex digits, like 00-D8-61-19-4E-A6."
         }
-        val haToken = haTokenText.trim().takeIf { it.isNotEmpty() }
-        val haUrl = if (haUrlText.isBlank()) {
-            null
+        val webhook = if (webhookText.isBlank()) {
+            // Blank and never set stays unset, so it is still learned; clearing a set one turns it off.
+            if (stored.homeAssistantWebhook == null) null else ""
         } else {
-            WakeOnLan.normalizeHomeAssistantUrl(haUrlText) ?: return "That isn't a Home Assistant address. Use one like http://192.168.1.4:8123."
+            WakeOnLan.normalizeWebhookUrl(webhookText)
+                ?: return "That isn't a webhook address. Use one like http://192.168.1.4:8123/api/webhook/opendeck_wake."
         }
-        if ((haUrl == null) != (haToken == null)) return "Home Assistant needs both its address and an access token."
         save { st ->
-            st.copy(homeAssistantUrl = haUrl, homeAssistantToken = haToken).withHost(hostID) {
+            st.copy(homeAssistantWebhook = webhook).withHost(hostID) {
                 it.copy(wakeMac = mac, wakeMacLearned = mac != null && mac == it.wakeMac && it.wakeMacLearned, autoWake = autoWake && mac != null)
             }
         }
         return null
+    }
+
+    /** The OpenDeck webhook of a Home Assistant found on the Wi-Fi now, for the Wake-on-LAN dialog; null if none. */
+    suspend fun discoverWebhook(): String? = findHomeAssistant(getApplication())?.let { WakeOnLan.homeAssistantWebhook(it) }
+
+    private var haSearchedAt = 0L
+
+    /**
+     * Fills in the Home Assistant webhook from mDNS after a connect, at most hourly (a connect over the VPN finds
+     * nothing; the next one on Wi-Fi does), unless one is set or the user turned it off. Without the setup.sh
+     * automation the calls reach Home Assistant and do nothing.
+     */
+    private fun learnHomeAssistant() {
+        val now = SystemClock.elapsedRealtime()
+        if (stored.homeAssistantWebhook != null || (haSearchedAt != 0L && now - haSearchedAt < HA_SEARCH_GAP_MS)) return
+        haSearchedAt = now
+        viewModelScope.launch {
+            val base = findHomeAssistant(getApplication()) ?: run {
+                Log.i(TAG, "no Home Assistant on mDNS")
+                return@launch
+            }
+            if (stored.homeAssistantWebhook != null) return@launch
+            Log.i(TAG, "found Home Assistant at $base")
+            save { it.copy(homeAssistantWebhook = WakeOnLan.homeAssistantWebhook(base)) }
+        }
     }
 
     /**
@@ -1104,6 +1124,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private const val WAKE_TIMEOUT_MS = 180_000L
         private const val WAKE_RETRY_MS = 3_000L
         private const val WAKE_RESEND_MS = 20_000L
+        private const val HA_SEARCH_GAP_MS = 3_600_000L
         const val MAX_CONNECT_ATTEMPTS = 5
         const val MAX_STORED_ENDPOINTS = 8
         // Quiet after the last icon that ends a redraw (the page is then complete and cached for swipes).

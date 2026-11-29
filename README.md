@@ -38,7 +38,8 @@ desktop software the user already has:
 - Hosts are found with mDNS (`_vstreamdeck2._tcp`), by manual `host[:port]` entry, or from the
   text of a pairing QR link.
 - The app does no vendor cloud discovery. It makes no network calls except to the computers
-  you connect to on your LAN.
+  you connect to on your LAN, and to your own Home Assistant webhook when it
+  [wakes a computer from away](#wake-from-away-with-home-assistant).
 
 ## Project layout
 
@@ -74,6 +75,58 @@ You can also open `android/` in Android Studio (Ladybug or newer).
    it shows the same 6-character code as the phone.
 4. Choose a virtual device. The first one ("OpenDeck") is created automatically. The keypad
    opens full-screen and keeps the screen on.
+
+Long-press a saved computer to open its Wake-on-LAN settings. When the computer doesn't answer,
+OpenDeck can send it a magic packet. The MAC address is learned on connect, or you can type it.
+
+## Wake from away with Home Assistant
+
+A Wake-on-LAN packet is a broadcast on the computer's own network. It doesn't cross a VPN and
+doesn't reach home from another Wi-Fi, so the phone can only wake the computer while it's on the
+same Wi-Fi. If [Home Assistant](https://www.home-assistant.io) runs on that network, it can send
+the packet for the phone. OpenDeck calls a webhook on it with the computer's MAC address, and a
+small automation sends the packet. The webhook needs no account or access token.
+
+**1. Set up Home Assistant once.** Open the **Terminal & SSH** add-on and run:
+
+```
+curl -fsSL https://raw.githubusercontent.com/OpenDeckMobile/opendeck-mobile/main/homeassistant/setup.sh | sh
+```
+
+[`homeassistant/setup.sh`](homeassistant/setup.sh) backs up `configuration.yaml` and appends
+`wake_on_lan:` (unless the file already has it) plus an automation named
+**OpenDeck Wake-on-LAN** with the webhook `opendeck_wake`. Then it checks the configuration and
+restarts Home Assistant. If the check fails, it restores the backup. Running it twice changes
+nothing.
+
+On an install without that add-on (Container, Core), download the script, run
+`sh setup.sh /path/to/config` and restart Home Assistant. You can also paste the block from the
+script into `configuration.yaml` by hand.
+
+**2. Let the phone find it.** Connect to a computer once while the phone is on the home Wi-Fi.
+OpenDeck finds Home Assistant through mDNS and fills in the webhook,
+`http://<home-assistant-ip>:8123/api/webhook/opendeck_wake`. It's in the Wake-on-LAN settings,
+where you can also type it or clear it to turn it off. The **Home Assistant setup** button there
+opens this section.
+
+**3. Wake from away.** With the VPN on, waking works as at home. The phone calls the webhook
+through the VPN and Home Assistant sends the packet on the LAN. When the phone is also on Wi-Fi,
+it sends its own packet as well.
+
+Things to know:
+
+- The VPN must route the phone to Home Assistant's LAN address. A Tailscale subnet router or a
+  WireGuard tunnel into the home network both work.
+- The webhook accepts only calls from local addresses (`local_only: true`), so it can't be
+  reached through Home Assistant Cloud or an internet-facing URL. A VPN that masquerades the
+  phone as a LAN address passes; Tailscale subnet routers do by default. If yours shows the phone
+  with its VPN address and the automation never runs, check its traces in Home Assistant.
+- Anyone on your network who knows the webhook can make Home Assistant send a magic packet. They
+  could already send one themselves, so this adds no new access. The automation ignores bodies
+  without a well-formed MAC address.
+- Home Assistant answers every webhook call with HTTP 200, even when the automation is missing.
+  If waking from away does nothing, open **Settings > Automations > OpenDeck Wake-on-LAN** and
+  look at its traces.
 
 ## Faders
 

@@ -91,12 +91,15 @@ data class StoredState(
     val lastHostID: String? = null,
     val lastDeviceID: String? = null,
     /**
-     * Home Assistant that relays Wake-on-LAN packets when the phone isn't on the computer's Wi-Fi (over a VPN):
-     * base URL as `http://192.168.1.4:8123` and a long-lived access token. Both or neither; shared by all computers.
+     * Home Assistant webhook that relays Wake-on-LAN packets when the phone isn't on the computer's Wi-Fi (over a
+     * VPN), as `http://192.168.1.4:8123/api/webhook/opendeck_wake`; shared by all computers. Null: not set yet, so
+     * it is learned from mDNS on the next Wi-Fi connect. Empty: the user turned it off, never learned again.
      */
-    val homeAssistantUrl: String? = null,
-    val homeAssistantToken: String? = null,
+    val homeAssistantWebhook: String? = null,
 ) {
+    /** The webhook to call, or null if there is none. */
+    val wakeWebhook: String? get() = homeAssistantWebhook?.takeIf { it.isNotEmpty() }
+
     fun host(id: String?): StoredHost? = hosts.firstOrNull { it.workstationID == id }
 
     fun upsertHost(id: String, f: (StoredHost?) -> StoredHost): StoredState {

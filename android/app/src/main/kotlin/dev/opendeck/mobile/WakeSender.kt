@@ -32,52 +32,47 @@ class WakeSender(context: Context) {
         data class Failed(val message: String) : Result
     }
 
-    /** A Home Assistant server and its long-lived access token; [url] as WakeOnLan.normalizeHomeAssistantUrl gives it. */
-    data class Relay(val url: String, val token: String)
-
     /**
-     * Sends the magic packet for [mac] on the phone's Wi-Fi and, if [relay] is set, also asks Home Assistant to send
-     * it. A broadcast can't cross a VPN or reach home from another Wi-Fi, so the relay is what wakes the computer
-     * from away; at home both packets arrive and the second is harmless. Sent if either one went out.
+     * Sends the magic packet for [mac] on the phone's Wi-Fi and, if [webhook] is set, also asks Home Assistant to
+     * send it. A broadcast can't cross a VPN or reach home from another Wi-Fi, so the webhook is what wakes the
+     * computer from away; at home both packets arrive and the second is harmless. Sent if either one went out.
      */
-    suspend fun send(mac: ByteArray, relay: Relay?): Result {
+    suspend fun send(mac: ByteArray, webhook: String?): Result {
         val local = broadcast(mac)
-        if (relay == null) return local
-        val relayError = sendViaHomeAssistant(mac, relay)
-        if (relayError != null && local == Result.Sent) Log.w(TAG, "relay failed, Wi-Fi packet sent: $relayError")
+        if (webhook == null) return local
+        val relayError = callWebhook(mac, webhook)
+        if (relayError != null && local == Result.Sent) Log.w(TAG, "webhook failed, Wi-Fi packet sent: $relayError")
         return when {
             local == Result.Sent || relayError == null -> Result.Sent
             else -> Result.Failed(relayError)
         }
     }
 
-    /** Null once Home Assistant accepted the call; else what went wrong, for the user. */
-    private suspend fun sendViaHomeAssistant(mac: ByteArray, relay: Relay): String? = withContext(Dispatchers.IO) {
+    /**
+     * Null once Home Assistant answered; else what went wrong, for the user. Home Assistant answers 200 to every
+     * webhook call, also for an unknown webhook or a caller outside the local network, so a 200 proves only that
+     * it was reached.
+     */
+    private suspend fun callWebhook(mac: ByteArray, webhook: String): String? = withContext(Dispatchers.IO) {
         val body = """{"mac":"${WakeOnLan.formatMac(mac)}"}""" // hex and colons only: nothing to escape
         try {
-            val conn = URL(relay.url + WakeOnLan.HA_SEND_PATH).openConnection() as HttpURLConnection
+            val conn = URL(webhook).openConnection() as HttpURLConnection
             try {
                 conn.requestMethod = "POST"
                 conn.connectTimeout = HA_TIMEOUT_MS
                 conn.readTimeout = HA_TIMEOUT_MS
                 conn.doOutput = true
-                conn.setRequestProperty("Authorization", "Bearer ${relay.token}")
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.outputStream.use { it.write(body.toByteArray()) }
                 val code = conn.responseCode
-                Log.i(TAG, "Home Assistant relay: HTTP $code")
-                when (code) {
-                    in 200..299 -> null
-                    401, 403 -> "Home Assistant refused the access token (HTTP $code)."
-                    400, 404 -> "Home Assistant has no Wake on LAN action (HTTP $code). Add wake_on_lan: to its configuration.yaml and restart it."
-                    else -> "Home Assistant couldn't send the wake-up packet (HTTP $code)."
-                }
+                Log.i(TAG, "Home Assistant webhook: HTTP $code")
+                if (code in 200..299) null else "Home Assistant couldn't send the wake-up packet (HTTP $code)."
             } finally {
                 conn.disconnect()
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Home Assistant relay failed", e)
-            "No answer from Home Assistant at ${relay.url}. Is the VPN on?"
+            Log.w(TAG, "Home Assistant webhook failed", e)
+            "No answer from Home Assistant at $webhook. Is the VPN on?"
         }
     }
 

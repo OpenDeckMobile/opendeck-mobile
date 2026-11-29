@@ -51,7 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import android.net.Uri
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.asImageBitmap
@@ -70,6 +70,9 @@ import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
 
 private const val NOTICE_MS = 5000L
+
+/** The README section on waking through Home Assistant. */
+private const val HA_SETUP_URL = "https://github.com/OpenDeckMobile/opendeck-mobile#wake-from-away-with-home-assistant"
 
 @Composable
 fun App(vm: AppViewModel) {
@@ -323,8 +326,12 @@ private fun BusyScreen(text: String, onCancel: () -> Unit, detail: String? = nul
 @Composable
 private fun WakeDialog(vm: AppViewModel, host: StoredHost, thenWake: Boolean, onDismiss: () -> Unit) {
     var auto by remember { mutableStateOf(host.autoWake) }
-    var haUrl by remember { mutableStateOf(vm.stored.homeAssistantUrl ?: "") }
-    var haToken by remember { mutableStateOf(vm.stored.homeAssistantToken ?: "") }
+    var webhook by remember { mutableStateOf(vm.stored.homeAssistantWebhook ?: "") }
+    // Not learned yet: look for Home Assistant now, so the field comes filled in when the phone is on its Wi-Fi.
+    LaunchedEffect(Unit) {
+        if (vm.stored.homeAssistantWebhook == null) vm.discoverWebhook()?.let { if (webhook.isBlank()) webhook = it }
+    }
+    val context = LocalContext.current
     TextInputDialog(
         title = "Wake-on-LAN",
         label = "MAC address",
@@ -352,29 +359,27 @@ private fun WakeDialog(vm: AppViewModel, host: StoredHost, thenWake: Boolean, on
             Spacer(Modifier.height(12.dp))
             Text(
                 "Away from home over a VPN, the packet can't reach the computer's network from the phone. Home " +
-                    "Assistant on that network can send it: give its address and a long-lived access token (your " +
-                    "profile > Security), and add wake_on_lan: to its configuration.yaml. Used for every computer.",
+                    "Assistant on that network can send it through a webhook. OpenDeck finds Home Assistant on the " +
+                    "Wi-Fi and fills this in; it needs a one-time setup there. Used for every computer; clear it to " +
+                    "turn it off.",
                 style = MaterialTheme.typography.bodySmall,
             )
             OutlinedTextField(
-                value = haUrl,
-                onValueChange = { haUrl = it },
-                label = { Text("Home Assistant address") },
-                placeholder = { Text("http://192.168.1.4:8123") },
+                value = webhook,
+                onValueChange = { webhook = it },
+                label = { Text("Home Assistant webhook") },
+                placeholder = { Text("http://192.168.1.4:8123/api/webhook/opendeck_wake") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             )
-            OutlinedTextField(
-                value = haToken,
-                onValueChange = { haToken = it },
-                label = { Text("Access token") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            )
+            TextButton(onClick = {
+                // No browser installed (a stripped keypad phone) must not crash the app.
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(HA_SETUP_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    .onFailure { vm.notice = "No browser to open $HA_SETUP_URL" }
+            }) { Text("Home Assistant setup") }
         },
         onSubmit = { text ->
-            vm.setWake(host.workstationID, text, auto, haUrl, haToken).also { error ->
+            vm.setWake(host.workstationID, text, auto, webhook).also { error ->
                 if (error == null) {
                     onDismiss()
                     if (thenWake && text.isNotBlank()) vm.wake()
@@ -397,7 +402,8 @@ private fun OfflineScreen(vm: AppViewModel, screen: Screen.Offline) {
         screen.refused -> "${host.name} is on, but nothing accepts connections on the Stream Deck port. " +
             "Start the Stream Deck app on the computer, then try again."
         screen.afterWake -> "No answer after 3 minutes. Check that the MAC address is right and that Wake-on-LAN is on " +
-            "in the BIOS and the network adapter. Waking from shut down can also need Windows Fast startup turned off."
+            "in the BIOS and the network adapter. Waking from shut down can also need Windows Fast startup turned off." +
+            (if (vm.stored.wakeWebhook != null) " From away, Home Assistant also needs its one-time setup (Home Assistant setup in the Wake-on-LAN settings)." else "")
         host.wakeMac != null -> "No answer from ${host.name}. It may be off or asleep. Wake it with a Wake-on-LAN packet " +
             "to ${host.wakeMac}?"
         else -> "No answer from ${host.name}. It may be off or asleep. Wake it with Wake-on-LAN? This phone hasn't " +

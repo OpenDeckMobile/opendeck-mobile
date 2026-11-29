@@ -58,14 +58,17 @@ object WakeOnLan {
         return ByteArray(4) { i -> (bcast shr (8 * (3 - i))).toByte() }
     }
 
-    /** Home Assistant's REST path for the wake_on_lan integration's send action. */
-    const val HA_SEND_PATH = "/api/services/wake_on_lan/send_magic_packet"
+    /** The webhook that homeassistant/setup.sh creates; it sends the packet for the MAC in the JSON body. */
+    const val HA_WEBHOOK_ID = "opendeck_wake"
+
+    /** The OpenDeck webhook on the Home Assistant server at [base], e.g. `http://192.168.1.4:8123`. */
+    fun homeAssistantWebhook(base: String): String = "${base.trimEnd('/')}/api/webhook/$HA_WEBHOOK_ID"
 
     /**
-     * The normalized base URL of a Home Assistant server as typed: `192.168.1.4:8123` becomes
-     * `http://192.168.1.4:8123`, a trailing slash goes. Null if it isn't an http(s) URL with a host.
+     * A webhook URL as typed, normalized: `192.168.1.4:8123/api/webhook/opendeck_wake` gets `http://`, a trailing
+     * slash goes. Null if it isn't an http(s) URL with a host.
      */
-    fun normalizeHomeAssistantUrl(text: String): String? {
+    fun normalizeWebhookUrl(text: String): String? {
         val s = text.trim()
         if (s.isEmpty()) return null
         // Scheme first, then the slash: trimming "http://" alone would leave "http:".
