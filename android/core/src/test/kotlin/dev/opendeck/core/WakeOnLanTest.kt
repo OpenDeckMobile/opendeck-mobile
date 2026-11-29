@@ -70,4 +70,14 @@ class WakeOnLanTest {
         assertArrayEquals(ip(192, 168, 1, 23), WakeOnLan.broadcastAddress(ip(192, 168, 1, 23), 32))
         assertArrayEquals(ip(255, 255, 255, 255), WakeOnLan.broadcastAddress(ip(192, 168, 1, 23), 0))
     }
+
+    @Test
+    fun normalizesHomeAssistantUrl() {
+        assertEquals("http://192.168.1.4:8123", WakeOnLan.normalizeHomeAssistantUrl(" 192.168.1.4:8123/ "))
+        assertEquals("https://ha.example.org", WakeOnLan.normalizeHomeAssistantUrl("https://ha.example.org"))
+        assertEquals("http://ha.lan/ha", WakeOnLan.normalizeHomeAssistantUrl("http://ha.lan/ha/"))
+        for (text in listOf("", "   ", "ftp://ha.lan", "http://", "http://ha.lan?x=1", "http://user@ha.lan", "ha lan")) {
+            assertNull(text, WakeOnLan.normalizeHomeAssistantUrl(text))
+        }
+    }
 }

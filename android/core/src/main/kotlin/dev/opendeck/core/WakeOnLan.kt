@@ -57,4 +57,26 @@ object WakeOnLan {
         val bcast = ip or hostMask
         return ByteArray(4) { i -> (bcast shr (8 * (3 - i))).toByte() }
     }
+
+    /** Home Assistant's REST path for the wake_on_lan integration's send action. */
+    const val HA_SEND_PATH = "/api/services/wake_on_lan/send_magic_packet"
+
+    /**
+     * The normalized base URL of a Home Assistant server as typed: `192.168.1.4:8123` becomes
+     * `http://192.168.1.4:8123`, a trailing slash goes. Null if it isn't an http(s) URL with a host.
+     */
+    fun normalizeHomeAssistantUrl(text: String): String? {
+        val s = text.trim()
+        if (s.isEmpty()) return null
+        // Scheme first, then the slash: trimming "http://" alone would leave "http:".
+        val withScheme = (if ("://" in s) s else "http://$s").trimEnd('/')
+        val uri = try {
+            java.net.URI(withScheme)
+        } catch (e: java.net.URISyntaxException) {
+            return null
+        }
+        if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrEmpty()) return null
+        if (uri.rawQuery != null || uri.rawFragment != null || uri.rawUserInfo != null) return null
+        return withScheme
+    }
 }

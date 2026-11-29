@@ -14,18 +14,76 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.io.File
+import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.URL
 import java.util.concurrent.TimeUnit
 
-/** Sends Wake-on-LAN magic packets on the Wi-Fi network, and learns the MAC addresses they need. */
+/**
+ * Sends Wake-on-LAN magic packets on the Wi-Fi network, or through Home Assistant on the computer's network, and
+ * learns the MAC addresses they need.
+ */
 class WakeSender(context: Context) {
     private val connectivity = context.applicationContext.getSystemService(ConnectivityManager::class.java)
 
-    enum class Result { SENT, NO_WIFI, FAILED }
+    sealed interface Result {
+        data object Sent : Result
+        data object NoWifi : Result
+        data class Failed(val message: String) : Result
+    }
+
+    /** A Home Assistant server and its long-lived access token; [url] as WakeOnLan.normalizeHomeAssistantUrl gives it. */
+    data class Relay(val url: String, val token: String)
+
+    /**
+     * Sends the magic packet for [mac] on the phone's Wi-Fi and, if [relay] is set, also asks Home Assistant to send
+     * it. A broadcast can't cross a VPN or reach home from another Wi-Fi, so the relay is what wakes the computer
+     * from away; at home both packets arrive and the second is harmless. Sent if either one went out.
+     */
+    suspend fun send(mac: ByteArray, relay: Relay?): Result {
+        val local = broadcast(mac)
+        if (relay == null) return local
+        val relayError = sendViaHomeAssistant(mac, relay)
+        if (relayError != null && local == Result.Sent) Log.w(TAG, "relay failed, Wi-Fi packet sent: $relayError")
+        return when {
+            local == Result.Sent || relayError == null -> Result.Sent
+            else -> Result.Failed(relayError)
+        }
+    }
+
+    /** Null once Home Assistant accepted the call; else what went wrong, for the user. */
+    private suspend fun sendViaHomeAssistant(mac: ByteArray, relay: Relay): String? = withContext(Dispatchers.IO) {
+        val body = """{"mac":"${WakeOnLan.formatMac(mac)}"}""" // hex and colons only: nothing to escape
+        try {
+            val conn = URL(relay.url + WakeOnLan.HA_SEND_PATH).openConnection() as HttpURLConnection
+            try {
+                conn.requestMethod = "POST"
+                conn.connectTimeout = HA_TIMEOUT_MS
+                conn.readTimeout = HA_TIMEOUT_MS
+                conn.doOutput = true
+                conn.setRequestProperty("Authorization", "Bearer ${relay.token}")
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.outputStream.use { it.write(body.toByteArray()) }
+                val code = conn.responseCode
+                Log.i(TAG, "Home Assistant relay: HTTP $code")
+                when (code) {
+                    in 200..299 -> null
+                    401, 403 -> "Home Assistant refused the access token (HTTP $code)."
+                    400, 404 -> "Home Assistant has no Wake on LAN action (HTTP $code). Add wake_on_lan: to its configuration.yaml and restart it."
+                    else -> "Home Assistant couldn't send the wake-up packet (HTTP $code)."
+                }
+            } finally {
+                conn.disconnect()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Home Assistant relay failed", e)
+            "No answer from Home Assistant at ${relay.url}. Is the VPN on?"
+        }
+    }
 
     /** Broadcasts the magic packet for [mac] a few times, to 255.255.255.255 and the Wi-Fi subnet's broadcast. */
-    suspend fun send(mac: ByteArray): Result = withContext(Dispatchers.IO) {
-        val network = wifiNetwork() ?: return@withContext Result.NO_WIFI
+    private suspend fun broadcast(mac: ByteArray): Result = withContext(Dispatchers.IO) {
+        val network = wifiNetwork() ?: return@withContext Result.NoWifi
         val targets = buildList {
             add(InetAddress.getByName("255.255.255.255"))
             connectivity.getLinkProperties(network)?.linkAddresses
@@ -43,10 +101,10 @@ class WakeSender(context: Context) {
                 }
             }
             Log.i(TAG, "magic packet sent to ${targets.joinToString { it.hostAddress ?: "?" }}")
-            Result.SENT
+            Result.Sent
         } catch (e: Exception) {
             Log.w(TAG, "magic packet failed", e)
-            Result.FAILED
+            Result.Failed("Could not send the wake-up packet.")
         }
     }
 
@@ -102,6 +160,7 @@ class WakeSender(context: Context) {
     private companion object {
         const val REPEATS = 3
         const val REPEAT_GAP_MS = 100L
+        const val HA_TIMEOUT_MS = 5_000
         const val TAG = "OpenDeckWake"
         val IPV4 = Regex("\\d{1,3}(\\.\\d{1,3}){3}")
     }
