@@ -76,6 +76,11 @@ You can also open `android/` in Android Studio (Ladybug or newer).
 4. Choose a virtual device. The first one ("OpenDeck") is created automatically. The keypad
    opens full-screen and keeps the screen on.
 
+On a phone used only as a keypad, you can set OpenDeck as the home app. To have it come back on its own after
+an update (from Obtainium, for example), allow it **Display over other apps** in Android's app settings, or run
+`adb shell appops set dev.opendeck.mobile SYSTEM_ALERT_WINDOW allow`. Android 10 and newer block an app in the
+background from opening a screen unless it has that permission. OpenDeck uses it for nothing else.
+
 Long-press a saved computer to open its Wake-on-LAN settings. When the computer doesn't answer,
 OpenDeck can send it a magic packet. The MAC address is learned on connect, or you can type it.
 
