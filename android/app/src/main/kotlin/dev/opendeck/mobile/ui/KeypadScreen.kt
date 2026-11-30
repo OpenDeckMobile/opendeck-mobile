@@ -668,8 +668,6 @@ private fun KeyCell(
                     else -> Unit
                 }
             }
-            // Before the clip, so the halo can spill into the gap.
-            .drawBehind { if (effect == PressEffect.Glow) drawHalo(fx, tone, shape, pad) }
             .clip(shape)
             // Icon read in the draw phase: a new icon only redraws, no recomposition or layout.
             // Keys without an icon draw nothing, so the screen background shows through.
