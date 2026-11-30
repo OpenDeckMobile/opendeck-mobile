@@ -203,7 +203,7 @@ fun DrawScope.drawGlass(fx: PressFx, shape: Shape) {
     )
 }
 
-/** Glow, inside the key's clip: lit from within, brighter toward the rim. Screen blend, so it reads as light. */
+/** Glow, inside the key's clip only: lit from within, brighter toward the rim. Screen blend, so it reads as light. */
 fun DrawScope.drawGlow(fx: PressFx, tone: Color, shape: Shape) {
     val k = fx.grow.value * fx.alpha.value
     if (k <= 0f) return
@@ -215,18 +215,8 @@ fun DrawScope.drawGlow(fx: PressFx, tone: Color, shape: Shape) {
     drawOutline(shape.createOutline(size, layoutDirection, this), tone, alpha = k, style = Stroke(3.dp.toPx()))
 }
 
-/** Glow, outside the clip: a halo fading out across the key's half of the gap ([reach] px). */
-fun DrawScope.drawHalo(fx: PressFx, tone: Color, shape: Shape, reach: Float) {
-    val k = fx.grow.value * fx.alpha.value
-    if (k <= 0f || reach < 1f) return
-    val outline = shape.createOutline(size, layoutDirection, this)
-    // Stacked strokes, the widest reaching the gap's middle: brightest at the key's edge.
-    for (i in 1..HALO_STEPS) drawOutline(outline, tone, alpha = k * 0.16f, style = Stroke(2 * reach * i / HALO_STEPS))
-}
-
 const val GLASS_MS = 380
 const val GLOW_MS = 90
 private const val FADE_MS = 320
 private const val SINK_MS = 60
 private const val WAVE_MS = 650
-private const val HALO_STEPS = 5
