@@ -67,8 +67,8 @@ enum class PressEffect(val label: String) {
     Classic("Classic"),
     /** A frosted disc spreads from the finger over the key; the key sinks and springs back. */
     Glass("Glass"),
-    /** The key lights up from inside in its own tone. */
-    Glow("Glow"),
+    /** Glass in the key's own tone. The name stays Glow: it is the stored value. */
+    Glow("Coloured glass"),
     /** A glass ring runs from the finger across the whole deck. */
     Wave("Wave"),
 }
