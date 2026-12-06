@@ -12,7 +12,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -77,11 +76,11 @@ class Haptics(context: Context, level: Vibration) {
 class Feedback(val effect: PressEffect, val haptics: Haptics, val wave: Wave)
 
 /**
- * One key's Glass or Glow animation. Its values are read only in graphicsLayer and the draw phase, so an
+ * One key's Glass animation, white or coloured. Its values are read only in graphicsLayer and the draw phase, so an
  * animation redraws the key and never recomposes it; an idle key runs nothing.
  */
 class PressFx(private val scope: CoroutineScope) {
-    /** Ripple radius (Glass) or light (Glow), 0..1. */
+    /** Ripple radius, 0..1. */
     val grow = Animatable(0f)
 
     /** Fades the effect out after the release. */
@@ -164,59 +163,46 @@ class Wave(private val scope: CoroutineScope) {
     }
 }
 
-/** Glass: a frosted disc spreads from the finger, with a bright rim and a highlight, as light through a lens. */
-fun DrawScope.drawGlass(fx: PressFx, shape: Shape) {
+/**
+ * Glass, in [tint]: a frosted disc spreads from the finger, with a bright rim and a highlight, as light through a
+ * lens. Every layer fills the key's outline, so the effect keeps the key's rounded corners by construction.
+ */
+fun DrawScope.drawGlass(fx: PressFx, shape: Shape, tint: Color = Color.White) {
     val a = fx.alpha.value
     if (a <= 0f) return
     val at = fx.at
     val g = fx.grow.value
+    val outline = shape.createOutline(size, layoutDirection, this)
     val far = hypot(max(at.x, size.width - at.x), max(at.y, size.height - at.y))
     val r = max(far * g, 1f)
-    drawCircle(
+    // The disc as a gradient clamped to transparent past r, so the outline cuts it; its last 1 dp is the bright ring.
+    val ring = (1f - 1.dp.toPx() / r).coerceAtLeast(0.94f)
+    drawOutline(
+        outline,
         Brush.radialGradient(
-            0f to Color.White.copy(alpha = 0.02f),
-            0.6f to Color.White.copy(alpha = 0.08f),
-            0.93f to Color.White.copy(alpha = 0.34f),
+            0f to tint.copy(alpha = 0.02f),
+            0.6f to tint.copy(alpha = 0.08f),
+            0.93f to tint.copy(alpha = 0.34f),
+            ring to tint.copy(alpha = 0.5f),
             1f to Color.Transparent,
             center = at,
             radius = r,
         ),
-        radius = r,
-        center = at,
         alpha = a,
     )
-    drawCircle(Color.White.copy(alpha = 0.5f), radius = r, center = at, alpha = a, style = Stroke(1.dp.toPx()))
     val spot = at - Offset(r, r) * 0.3f
-    drawCircle(
-        Brush.radialGradient(listOf(Color.White.copy(alpha = 0.28f), Color.Transparent), center = spot, radius = r * 0.45f),
-        radius = r * 0.45f,
-        center = spot,
-        alpha = a,
-    )
+    drawOutline(outline, Brush.radialGradient(listOf(tint.copy(alpha = 0.28f), Color.Transparent), center = spot, radius = r * 0.45f), alpha = a)
     // Once the disc covers the key, a pane of glass: light along the top and a lit edge, brightest at the top.
-    drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.Transparent), endY = size.height * 0.55f), alpha = a * g)
+    drawOutline(outline, Brush.verticalGradient(listOf(tint.copy(alpha = 0.16f), Color.Transparent), endY = size.height * 0.55f), alpha = a * g)
     drawOutline(
-        shape.createOutline(size, layoutDirection, this),
-        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.7f), Color.White.copy(alpha = 0.15f))),
+        outline,
+        Brush.verticalGradient(listOf(tint.copy(alpha = 0.7f), tint.copy(alpha = 0.15f))),
         alpha = a * g,
         style = Stroke(3.dp.toPx()), // centred on the clip edge: 1.5 dp shows
     )
 }
 
-/** Glow, inside the key's clip only: lit from within, brighter toward the rim. Screen blend, so it reads as light. */
-fun DrawScope.drawGlow(fx: PressFx, tone: Color, shape: Shape) {
-    val k = fx.grow.value * fx.alpha.value
-    if (k <= 0f) return
-    drawRect(
-        Brush.radialGradient(listOf(tone.copy(alpha = 0.15f), tone.copy(alpha = 0.6f)), center = center, radius = size.maxDimension * 0.72f),
-        alpha = k,
-        blendMode = BlendMode.Screen,
-    )
-    drawOutline(shape.createOutline(size, layoutDirection, this), tone, alpha = k, style = Stroke(3.dp.toPx()))
-}
-
 const val GLASS_MS = 380
-const val GLOW_MS = 90
 private const val FADE_MS = 320
 private const val SINK_MS = 60
 private const val WAVE_MS = 650
