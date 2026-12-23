@@ -56,7 +56,10 @@ internal object DuotonePage {
             }
             last
         }
-        if (fit.count { !it.plain } < max(1, px.size / MIN_EXTRA_DIVISOR)) return false
+        val extra = fit.count { it.extra }
+        if (extra < max(1, px.size / MIN_EXTRA_DIVISOR) || extra < fit.count { it.foreign }) {
+            if (!hasPicture(fit, w, h)) return false
+        }
         val photo = photo(rgb, fit, w, h, style)
         for (i in px.indices) {
             px[i] = if (photo != null && photo[i]) 0xFF000000.toInt() or rgb[i] else fit[i].paint(i % w, i / w, glyph)
@@ -70,6 +73,10 @@ internal object DuotonePage {
         private val u: Float
         val known: Boolean
         val plain: Boolean
+        /** Drawn in the style, with a colour the pack doesn't have. */
+        val extra: Boolean
+        /** Neither the pack's nor the style's. */
+        val foreign: Boolean
 
         init {
             var best = Int.MAX_VALUE
@@ -86,6 +93,8 @@ internal object DuotonePage {
             u = p.at(c)
             known = best <= KNOWN
             plain = style.plain.any { it.near(c) && it.off(c, it.at(c)) <= PLAIN }
+            extra = !plain && best <= PLAIN
+            foreign = !plain && !extra
         }
 
         fun paint(x: Int, y: Int, glyph: DuotoneIcon.GlyphTones): Int {
@@ -101,6 +110,20 @@ internal object DuotonePage {
         }
 
         private fun alpha(v: Float) = (v * 255).roundToInt() shl 24
+    }
+
+    /**
+     * Whether some square of the key is mostly beyond the pack's colours. A title Stream Deck wrote on a pack icon
+     * isn't: its edges are smoothed per colour channel, so they fit no blend, but its strokes and the tile do.
+     */
+    private fun hasPicture(fit: Array<Fit>, w: Int, h: Int): Boolean {
+        val s = max(3, w / PICTURE_DIVISOR)
+        for (y in 0..h - s step s / 2) for (x in 0..w - s step s / 2) {
+            var plain = 0
+            for (dy in 0 until s) for (dx in 0 until s) if (fit[(y + dy) * w + x + dx].plain) plain++
+            if (plain * 4 <= s * s) return true
+        }
+        return false
     }
 
     /**
@@ -165,8 +188,10 @@ internal object DuotonePage {
     private const val KNOWN = 16
     /** The same for the pack's own three colours. */
     private const val PLAIN = 8
-    /** A key needs 1 / this of its pixels (52 at 144 px) beyond the pack's own colours to be handled here. */
+    /** A key needs 1 / this of its pixels (52 at 144 px) in the style's extra colours, or a picture, to be handled here. */
     private const val MIN_EXTRA_DIVISOR = 400
+    /** The square [hasPicture] looks for, as a share of the key's width (18 px at 144 px). */
+    private const val PICTURE_DIVISOR = 8
     /** Flat areas match their colour this closely, and are at least 1 / FLAT_DIVISOR of the key (41 px at 144 px). */
     private const val FLAT = 2
     private const val FLAT_DIVISOR = 500

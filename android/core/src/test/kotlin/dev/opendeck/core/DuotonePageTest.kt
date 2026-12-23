@@ -88,6 +88,25 @@ class DuotonePageTest {
         assertEquals(0xFF000000.toInt() or purple.pri, out.at(77, 77))
     }
 
+    @Test fun aTitleSmoothedPerChannelIsNotAPhoto() {
+        // Stream Deck writes titles with ClearType: red, green and blue each cover a stroke a third of a pixel apart.
+        fun cover(x3: Int) = ((x3 + 3).mod(24)).let { if (it < 3) it / 3f else if (it < 12) 1f else if (it < 15) (15 - it) / 3f else 0f }
+        val source = key { x, y ->
+            if (x !in 20..123 || y !in 110..125) blue.bg
+            else listOf(16 to -1, 8 to 0, 0 to 1).sumOf { (shift, sub) ->
+                val from = blue.bg shr shift and 0xFF
+                val to = blue.pri shr shift and 0xFF
+                (from + ((to - from) * cover(x * 3 + sub)).toInt()) shl shift
+            }
+        }
+        val out = recolor(source)
+        for (i in out.indices) {
+            val p = out[i]
+            // The blue title turns purple all over: none keeps more green than red.
+            if (p ushr 24 > 128) assertTrue("${i % n},${i / n} ${Integer.toHexString(p)}", (p shr 16 and 0xFF) > (p shr 8 and 0xFF))
+        }
+    }
+
     @Test fun otherTilesAreNotTakenForPages() {
         // The same layout on a foreign tile goes the general way: its tile goes, its text becomes two-tone.
         val out = recolor(key { x, y -> if (x in 40..100 && y in 40..100) 0xFFFFFF else 0x1DB954 })
