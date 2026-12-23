@@ -18,3 +18,9 @@ dependencies {
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
     testImplementation("junit:junit:4.13.2")
 }
+
+// Recolours an icon file with the app's own duotone code: see .claude/skills/duotone-icons.
+tasks.register<JavaExec>("duotone") {
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("dev.opendeck.core.DuotoneToolKt")
+}
