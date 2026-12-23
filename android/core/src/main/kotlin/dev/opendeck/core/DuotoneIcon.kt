@@ -33,11 +33,13 @@ object DuotoneIcon {
     /**
      * In place. The glyph tones run from [left] at the icon's left edge to [right] at its right edge, so
      * neighbouring keys continue one smooth gradient. Icons already drawn in one of the [remap] palettes
-     * only swap palettes; icons drawn in one of the [keep] palettes keep their colours, which mean something
-     * (Volume Controller NEO's red for a muted app), and only lose their tile.
+     * only swap palettes (see [DuotonePage] for those with more than its colours); icons drawn in one of the
+     * [keep] palettes keep their colours, which mean something (Volume Controller NEO's red for a muted app),
+     * and only lose their tile.
      */
     fun recolor(px: IntArray, w: Int, h: Int, left: Tones, right: Tones, remap: List<Tones>, keep: List<Tones> = emptyList()) {
         val rgb = IntArray(px.size) { rgb(px[it]) }
+        if (DuotonePage.recolor(px, rgb, w, h, ringColor(rgb, w, h), remap, GlyphTones(left, right, w))) return
         // The palette the icon fits best, not the first one over the bar: a red (muted) key's dark bg is also
         // within reach of the orange palette, and turned orange when orange was checked first.
         var opaque = 0
@@ -254,7 +256,7 @@ object DuotoneIcon {
      * Sec/pri running from [left] to [right] across [w] columns, dithered so the gradient has no bands, at
      * [fade] of the pixel's opacity.
      */
-    private class GlyphTones(left: Tones, right: Tones, private val w: Int, val fade: Float = 1f) {
+    internal class GlyphTones(left: Tones, right: Tones, private val w: Int, val fade: Float = 1f) {
         private val bg = channels(left.bg, right.bg)
         private val sec = channels(left.sec, right.sec)
         private val pri = channels(left.pri, right.pri)
@@ -456,7 +458,7 @@ object DuotoneIcon {
     }
 
     /** Position (0..1) of [c]'s projection on the segment from [a] to [b]. */
-    private fun project(c: Int, a: Int, b: Int): Float {
+    internal fun project(c: Int, a: Int, b: Int): Float {
         var dot = 0f
         var len = 0f
         for (s in 0..16 step 8) {
@@ -618,7 +620,7 @@ object DuotoneIcon {
         }
     }
 
-    private inline fun forNeighbours(i: Int, w: Int, h: Int, f: (Int) -> Unit) {
+    internal inline fun forNeighbours(i: Int, w: Int, h: Int, f: (Int) -> Unit) {
         val x = i % w
         if (x > 0) f(i - 1)
         if (x < w - 1) f(i + 1)
@@ -629,7 +631,7 @@ object DuotoneIcon {
     /** Transparent counts as black: the decoder turns pure black transparent. */
     private fun rgb(p: Int) = if (p ushr 24 < 128) 0 else p and 0xFFFFFF
 
-    private fun dist(a: Int, b: Int): Int = max(
+    internal fun dist(a: Int, b: Int): Int = max(
         abs((a shr 16 and 0xFF) - (b shr 16 and 0xFF)),
         max(abs((a shr 8 and 0xFF) - (b shr 8 and 0xFF)), abs((a and 0xFF) - (b and 0xFF))),
     )
