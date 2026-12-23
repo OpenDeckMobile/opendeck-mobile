@@ -476,7 +476,7 @@ private fun KeyGrid(
     }
 }
 
-/** Glow's colour for keys in [col]: the column's Duotone primary, or the background's blue → purple. */
+/** Glow's glass colour for keys in [col]: the column's Duotone primary, or the background's blue → purple. */
 private fun glowTone(device: StoredDevice, col: Int): Color {
     val tones = device.iconTones(col)?.let { (left, right) -> left.blend(right, 0.5f) }
         ?: DuotoneBlue.tones.blend(DuotonePurple.tones, (col + 0.5f) / device.cols)
@@ -535,8 +535,7 @@ private fun KeyCell(
             f.haptics.press()
             val inKey = at - Offset(currentPad, currentPad)
             when (f.effect) {
-                PressEffect.Glass -> fx.press(inKey, GLASS_MS, sink = true)
-                PressEffect.Glow -> fx.press(inKey, GLOW_MS, sink = false)
+                PressEffect.Glass, PressEffect.Glow -> fx.press(inKey, GLASS_MS, sink = true)
                 PressEffect.Wave -> f.wave.start(currentOrigin + at)
                 else -> Unit
             }
@@ -660,7 +659,7 @@ private fun KeyCell(
                         scaleY = s
                         alpha = if (pressed) 0.75f else 1f
                     }
-                    PressEffect.Glass -> if (gapPercent > 0) {
+                    PressEffect.Glass, PressEffect.Glow -> if (gapPercent > 0) {
                         val s = 1f - 0.06f * fx.squeeze.value
                         scaleX = s
                         scaleY = s
@@ -681,7 +680,7 @@ private fun KeyCell(
             .drawBehind {
                 when (effect) {
                     PressEffect.Glass -> drawGlass(fx, shape)
-                    PressEffect.Glow -> drawGlow(fx, tone, shape)
+                    PressEffect.Glow -> drawGlass(fx, shape, tone)
                     else -> Unit
                 }
             }
