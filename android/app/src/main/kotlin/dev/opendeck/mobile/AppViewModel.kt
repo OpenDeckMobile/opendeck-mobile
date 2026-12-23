@@ -558,6 +558,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun mergeDevices(ws: String, list: List<VirtualDevice>) {
+        // A computer that is shutting down or booting can list no devices: keep the saved ones, with their settings.
+        if (list.isEmpty()) return
         save { st ->
             st.withHost(ws) { h ->
                 val old = h.devices.associateBy { it.id }
